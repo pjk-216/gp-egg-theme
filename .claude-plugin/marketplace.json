@@ -1,0 +1,5 @@
+{
+  "name": "gp-egg",
+  "owner": { "name": "GP" },
+  "plugins": [{ "name": "eggshell", "source": "./eggshell" }]
+}
