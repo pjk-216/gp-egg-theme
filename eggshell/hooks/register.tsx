@@ -517,7 +517,26 @@ function dashboard(g: Gauge): string {
   return wrap(out, W, H)
 }
 
+// 테마 적용: 세션 시작 때는 앱 화면이 아직 안 붙어 있을 수 있어서, 붙을 때 다시 적용
+let isLookDrawn = false
+async function applyLook($: EngineInterface) {
+  let set
+  try {
+    set = await $.theme.set(LOOK)
+  } catch (error) {
+    $.ui.log(String(error))
+    set = await $.theme.set(BASE)
+  }
+  isLookDrawn = set.isDrawn
+}
+
 export const register: Register = on => {
+  on('session.attach', async ($, e, next) => {
+    await applyLook($)
+
+    return next(e)
+  })
+
   on('session.start', async ($, e, next) => {
     const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
 
@@ -525,17 +544,9 @@ export const register: Register = on => {
       $.ui.toast(unpainted)
     }
 
-    let set
-    try {
-      set = await $.theme.set(LOOK)
-    } catch (error) {
-      $.ui.log(String(error))
-      set = await $.theme.set(BASE)
-    }
-
-    if (!set.isDrawn) {
-      $.ui.status(set.reason)
-    }
+    await applyLook($)
+    // 앱 화면이 늦게 붙어도 테마가 칠해질 때까지 다시 시도
+    $.clock.every(15000, () => { if (!isLookDrawn) void applyLook($) })
 
     await $.command.register({ name: 'gauge', description: '계기판 창 열기' })
     void $.ui.open({ id: PANE, title: TITLE })
