@@ -98,11 +98,13 @@ type Weather = {
   temp: number; code: number; max: number; min: number
   feels: number; humidity: number; wind: number
   sunrise: string; sunset: string; days: Day[]
+  obs?: string
 }
 type City = { name: string; lat: number; lon: number }
-const CITIES: City[] = [
-  { name: '경기 안성', lat: 37.008, lon: 127.2797 },
-  { name: '서울', lat: 37.5665, lon: 126.978 },
+// kma: 기상청 날씨누리 지역 코드 (현재 관측값을 여기서 읽음)
+const CITIES: (City & { kma: string })[] = [
+  { name: '안성 죽산', lat: 37.0756, lon: 127.4256, kma: '4155039000' },
+  { name: '서울 쌍문', lat: 37.6486, lon: 127.027, kma: '1132052100' },
 ]
 let weather: (Weather | null)[] = CITIES.map(() => null)
 let weatherAt = 0
@@ -113,6 +115,38 @@ const WMO: [number, string][] = [
   [57, '이슬비'], [67, '비'], [77, '눈'], [82, '소나기'], [86, '눈 소나기'], [99, '뇌우'],
 ]
 const sky = (code: number) => (WMO.find(([max]) => code <= max) ?? [0, '-'])[1]
+
+// 기상청 날씨누리 현재 관측값(기온·체감·습도·바람)으로 덮어쓰기. 실패하면 Open-Meteo 값 유지.
+async function overlayKma($: EngineInterface) {
+  for (let i = 0; i < CITIES.length; i++) {
+    const c = CITIES[i]
+    const w = weather[i]
+    if (!c || !w) continue
+    try {
+      const url = `https://www.weather.go.kr/w/wnuri-fct2021/main/current-weather.do?code=${c.kma}&unit=m%2Fs&aws=N`
+      const run = await $.process.run(['curl', '-sS', '--fail', '--max-time', '20', '-A', 'Mozilla/5.0', url])
+      if (run.exitCode !== 0) continue
+      const html = run.stdout
+      const text = html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
+      const temp = /class="tmp">\s*(-?[\d.]+)/.exec(html)?.[1]
+      if (temp === undefined) continue
+      const feels = /체감\(\s*(-?[\d.]+)/.exec(text)?.[1]
+      const hum = /습도\s*(\d+)\s*%/.exec(text)?.[1]
+      const wind = /바람\s*\S*\s*([\d.]+)\s*m\/s/.exec(text)?.[1]
+      const at = /(\d{1,2}:\d{2})\s*현재/.exec(text)?.[1]
+      weather[i] = {
+        ...w,
+        temp: Number(temp),
+        feels: feels !== undefined ? Number(feels) : w.feels,
+        humidity: hum !== undefined ? Number(hum) : w.humidity,
+        wind: wind !== undefined ? Number(wind) : w.wind,
+        obs: at,
+      }
+    } catch (error) {
+      $.ui.log(`kma: ${String(error)}`)
+    }
+  }
+}
 
 async function loadWeather($: EngineInterface) {
   const lat = CITIES.map(c => c.lat).join(',')
@@ -160,6 +194,7 @@ async function loadWeather($: EngineInterface) {
         rain: w.daily.precipitation_probability_max[i] ?? 0,
       })),
     }))
+    await overlayKma($)
     weatherAt = await $.clock.now()
     weatherError = ''
   } catch (error) {
@@ -285,6 +320,7 @@ text{font-family:system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;f
 .row1{fill:var(--r1)}.row2{fill:var(--r2)}
 .head{fill:var(--head)}
 .tint{fill:var(--tint)}
+.src{font-size:9px;fill:var(--sub);opacity:.8}
 .memo{fill:var(--b1);stroke:var(--rule)}
 .mt{font-size:13px}
 .wd{font-size:12.5px;font-weight:800}.wd.sat{fill:var(--sat)}.wd.sunday{fill:var(--sunday)}
@@ -463,6 +499,7 @@ function dashboard(g: Gauge): string {
     const x = x0 + P
     out.push(`<rect x="${x0}" y="${y}" width="${half}" height="${cardH}" class="${i % 2 ? 'band2' : 'band1'}"/>`)
     out.push(`<text x="${x}" y="${y + 20}" class="city">${esc(c.name)}</text>`)
+    if (w?.obs) out.push(`<text x="${x0 + half - P}" y="${y + 104}" class="src" text-anchor="end">기상청 ${w.obs}</text>`)
     if (w) {
       out.push(`<text x="${x}" y="${y + 52}" class="temp">${w.temp.toFixed(0)}°C</text>`)
       out.push(icon(w.code, x0 + half - P - 44, y + 12, 1.85))
